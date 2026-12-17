@@ -1,0 +1,142 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # YTPTube: a self-hosted media downloader, automation, and
+    # library manager for yt-dlp (single videos, playlists,
+    # channels, live streams, scheduled tasks, reusable presets,
+    # metadata conditions, file browser + built-in player,
+    # Kodi-style NFO sidecars, HTTP API). Packaged unmodified
+    # from the official arabcoders/ytptube Docker Hub image,
+    # version-pinned to the v2.8.5 tag for amd64 and arm64
+    # (GitHub tag v2.8.5; Docker Hub last push 2026-12-11,
+    # manifest digest
+    # sha256:7dc43e637ba1bc514a6b38646e1bfe681e9d631beef0a0ac991032acbd5c9ff6,
+    # amd64 425,192,359 B / arm64 415,788,341 B), not latest.
+    # YTPTube is MIT licensed (see upstream-LICENSE.txt). One
+    # container, one published port: only the web UI (8081
+    # inside the container) is published, at <NAS>:19510. The
+    # bundled PO-token provider listens on 127.0.0.1:4416
+    # inside the container and is NOT published. No external
+    # database: accounts, presets, tasks, history and the
+    # download queue live in SQLite files under /config. No
+    # Chrome / FlareSolverr service is packaged (both are
+    # optional upstream extras); YTP_BROWSER_URL and
+    # YTP_FLARESOLVERR_URL are left unset.
+    image: arabcoders/ytptube:v2.8.5
+    container_name: __APP_ID__
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Asia/Tokyo}
+      # YTP_CONFIG_PATH / YTP_DOWNLOAD_PATH / YTP_TEMP_PATH are
+      # the upstream defaults in the image (Dockerfile ENV), set
+      # explicitly so the volume mapping below is not a silent
+      # default. YTP_DOWNLOAD_PATH is /downloads itself (not
+      # /downloads/files): the upstream entrypoint exits 1 if
+      # YTP_DOWNLOAD_PATH is not writable at start, and
+      # /downloads/files does not exist on a fresh TOS data
+      # folder, so pointing at the mount itself is the only
+      # layout that starts without a pre-created subdirectory.
+      # Downloads land directly under /downloads.
+      - YTP_CONFIG_PATH=/config
+      - YTP_DOWNLOAD_PATH=/downloads
+      # YTP_TEMP_PATH=/downloads/tmp follows the official docker
+      # command. CONDITIONAL (wave77-A boot check): the app must
+      # create /downloads/tmp on first use; if it does not,
+      # switch this line to YTP_TEMP_PATH=/tmp (the Dockerfile
+      # default, always present and writable) and note in the
+      # README that /tmp is container-local disk. The FAQ warns
+      # that a tmpfs /tmp runs out of space on large videos.
+      - YTP_TEMP_PATH=/downloads/tmp
+      - YTP_PORT=8081
+      - YTP_HOST=0.0.0.0
+      # YTP_YTDLP_AUTO_UPDATE=false is DELIBERATE (version
+      # pinning): upstream updates yt-dlp from PyPI at every
+      # container start by default (app/upgrader.py), which
+      # would make the running yt-dlp differ from the shipped
+      # one. YTP_CHECK_FOR_UPDATES=false stops the app's own
+      # update check for the same reason. The cost is that an
+      # ageing yt-dlp can stop downloading when sites change;
+      # users then wait for a newer package release.
+      - YTP_YTDLP_AUTO_UPDATE=false
+      - YTP_CHECK_FOR_UPDATES=false
+      # YTP_DISABLE_AUTH is deliberately NOT set: its upstream
+      # default is false, so authentication stays ON. The first
+      # visitor creates the first local account in the browser;
+      # no preset password and no account is baked into this
+      # file (F10). YTP_CONSOLE_ENABLED stays at its default
+      # (false): no web terminal. No OIDC is configured.
+      # YTP_BGUTIL_ENABLED stays at its default (true): the
+      # bundled PO-token provider runs inside the container on
+      # localhost:4416. No API keys, cookies or secrets are
+      # baked into this file: cookies are uploaded by the user
+      # into presets, notifications (Apprise/webhook) are
+      # configured by the user, and YTP_PICTURES_BACKENDS is
+      # left unset.
+    # VOLUME-OWNER DESIGN NOTE (same idiom as pluton / myip):
+    # the upstream entrypoint exits 1 unless /config and the
+    # download path are writable by the running user, and the
+    # upgrader writes its user-site packages under /config at
+    # every start. The TOS side must therefore present the
+    # data folder owned by uid 1000, or the container exits
+    # immediately with a permission error. The live boot check
+    # must prove the app starts as uid 1000 with the TOS
+    # data folder mounted. /config must stay on local storage:
+    # the FAQ warns SQLite does not support network
+    # filesystems. Do NOT point YTP_DOWNLOAD_PATH at a
+    # subdirectory that does not exist yet (see the
+    # environment note above).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/config:/config
+      - /Volume1/DockerAppData/__APP_ID__/downloads:/downloads
+    # Web UI only (8081 inside the container) at <NAS>:19510.
+    # This is the only published port. The PO-token provider
+    # (4416) is reachable only from inside the container.
+    ports:
+      - "19510:8081"
+    # user: "1000:1000" matches the image's own default: the
+    # upstream Dockerfile creates user `app` with uid 1000,
+    # chowns /config and /downloads to app:app, and ends with
+    # `USER app`. No privileged mode, host networking, device
+    # access or group_add is needed in this draft. This
+    # non-root user is disclosed in the .lang in all 26
+    # languages and in the submission Remarks. (Live boot check
+    # must still confirm the app starts and writes as uid 1000
+    # with the chroot harness: entrypoint, upgrader, main
+    # process and the deno PO-token provider must all run as
+    # uid 1000, and no step may chown, setuid or bind a
+    # privileged port. If uid 1000 cannot start the app,
+    # switch to user: "0:0" AND file a formal root exemption
+    # application first -- a descript declaration alone is not
+    # an exemption -- and rewrite every non-root statement in
+    # the .lang and Remarks.)
+    user: "1000:1000"
+    # No entrypoint override: there are no credentials to
+    # generate, no database to initialise and no first-start
+    # setup. The upstream ENTRYPOINT (tini + /entrypoint.sh)
+    # and CMD (python /app/app/main.py) are used as-is. The
+    # entrypoint runs the upgrader (yt-dlp / pip-package check;
+    # both are inert in this package) and then starts the
+    # bundled PO-token provider plus the main process.
+    # Healthcheck: restates the image's own HEALTHCHECK
+    # (container/healthcheck.sh): GET /api/ping on the web UI
+    # plus, while the bundled PO-token provider is enabled,
+    # GET /ping on 127.0.0.1:4416. The image installs curl, so
+    # no extra tool is needed. CONDITIONAL: the live boot check
+    # must confirm that /api/ping answers 200 without
+    # authentication once the server is up as uid 1000, and
+    # that 4416/ping answers. If a probe cannot be made to
+    # work, drop that probe (or the whole healthcheck) and
+    # declare a healthcheck_exemption in the AppSpec instead
+    # (same idiom as gatus).
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8081/api/ping && curl -f http://127.0.0.1:4416/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 19510
+    protocol: http
